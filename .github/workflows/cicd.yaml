@@ -1,0 +1,248 @@
+name: Wisecow CI-CD
+
+# GitHub only reads workflows from <repo-root>/.github/workflows, which is why
+# this file is at the repository root and not inside a problem folder.
+#
+#   test   -> unit tests + manifest checks         (GitHub-hosted runner)
+#   build  -> build, smoke test, push to GHCR      (GitHub-hosted runner)
+#   deploy -> kubectl apply to the LOCAL kind      (YOUR self-hosted runner, opt-in)
+#
+# CI (test + build) never needs your laptop. Deploy is a separate job that can
+# only run where your kind cluster is reachable, so it is opt-in:
+#   * push to main: runs only if the repository variable ENABLE_CD is 'true'
+#   * manual run  : runs only if you tick "deploy" in "Run workflow"
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Also run the deploy job (needs your self-hosted runner online)"
+        type: boolean
+        default: false
+
+# Least privilege for every job unless a job asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: wisecow-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP_DIR: problem-statement-1-wisecow
+  # kubectl context created by: kind create cluster --config .../kind-config.yaml  (cluster name "wisecow")
+  KUBE_CONTEXT: kind-wisecow
+
+jobs:
+  # ---------------------------------------------------------------------------
+  test:
+    name: Test Python scripts and validate manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests - system health monitor
+        working-directory: problem-statement-2-monitoring/system-health-monitor
+        run: python -m unittest discover -s tests -v
+
+      - name: Unit tests - application health checker
+        working-directory: problem-statement-2-monitoring/application-health-checker
+        run: python -m unittest discover -s tests -v
+
+      - name: End-to-end scenarios - application health checker
+        working-directory: problem-statement-2-monitoring/application-health-checker
+        run: python tests/run_tests.py
+
+      - name: Kubernetes manifests - render with kustomize
+        run: kubectl kustomize "${APP_DIR}/k8s" > rendered.yaml
+
+      - name: Kubernetes manifests - cross-reference checks
+        run: |
+          pip install pyyaml
+          python "${APP_DIR}/tests/check_manifests.py"
+
+      - name: Kubernetes manifests - schema validation (kubeconform)
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered.yaml
+
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build, smoke test and push image
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # lets the automatic GITHUB_TOKEN push to GHCR (no stored secret needed)
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      pushed: ${{ steps.meta.outputs.push }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Compute image name
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"          # GHCR requires lowercase
+          base="ghcr.io/${owner}/wisecow"
+          echo "base=${base}"                    >> "$GITHUB_OUTPUT"
+          echo "image=${base}:${GITHUB_SHA}"     >> "$GITHUB_OUTPUT"   # immutable commit-SHA tag
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            echo "push=false" >> "$GITHUB_OUTPUT"                       # PRs build and test only
+          else
+            echo "push=true"  >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Docker image
+        env:
+          BASE: ${{ steps.meta.outputs.base }}
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${BASE}:${GITHUB_SHA}" \
+            -t "${BASE}:latest" \
+            "${APP_DIR}"
+
+      - name: Smoke test the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          docker run -d --name wisecow-test -p 4499:4499 "${IMAGE}"
+          for _ in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:4499/ | grep -q "<pre>"; then
+              echo "Wisecow responded correctly"; exit 0
+            fi
+            sleep 2
+          done
+          echo "Wisecow did not respond" >&2
+          docker logs wisecow-test || true
+          exit 1
+
+      - name: Remove smoke-test container
+        if: always()
+        run: docker rm -f wisecow-test || true
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image (tags - commit SHA and latest)
+        if: steps.meta.outputs.push == 'true'
+        env:
+          BASE: ${{ steps.meta.outputs.base }}
+        run: |
+          docker push "${BASE}:${GITHUB_SHA}"
+          docker push "${BASE}:latest"
+
+      - name: Check that the package is PUBLIC (anonymous pull)
+        if: steps.meta.outputs.push == 'true'
+        env:
+          BASE: ${{ steps.meta.outputs.base }}
+        run: |
+          docker logout ghcr.io
+          if docker manifest inspect "${BASE}:${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "GHCR package is PUBLIC - your cluster can pull it without credentials."
+          else
+            echo "::warning title=GHCR package is PRIVATE::Make it public: GitHub profile > Packages > wisecow > Package settings > Change visibility > Public. Until then the Kubernetes deploy cannot pull the image."
+          fi
+
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to local Kubernetes (self-hosted runner)
+    needs: build
+    # Never on pull requests, never unless explicitly enabled; and only after
+    # the image was built AND pushed (needs: build + pushed == 'true').
+    if: >-
+      ${{ needs.build.outputs.pushed == 'true' &&
+          ((github.event_name == 'workflow_dispatch' && inputs.deploy) ||
+           (github.event_name == 'push' && vars.ENABLE_CD == 'true')) }}
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 15
+    steps:
+      - name: Check out manifests
+        uses: actions/checkout@v4
+
+      - name: Verify the local cluster is reachable
+        shell: powershell
+        run: |
+          kubectl --context $env:KUBE_CONTEXT get nodes
+          if ($LASTEXITCODE -ne 0) { throw "Cannot reach cluster '$env:KUBE_CONTEXT'. Is Docker Desktop running and the kind cluster created?" }
+
+      - name: Verify the image can be pulled WITHOUT credentials (public GHCR package)
+        shell: powershell
+        env:
+          NEW_IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          # Use an empty Docker config so no cached login can hide a private package.
+          $env:DOCKER_CONFIG = Join-Path ([IO.Path]::GetTempPath()) ("anon-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $env:DOCKER_CONFIG | Out-Null
+          docker manifest inspect $env:NEW_IMAGE | Out-Null
+          $code = $LASTEXITCODE
+          Remove-Item -Recurse -Force $env:DOCKER_CONFIG
+          if ($code -ne 0) { throw "Anonymous pull of $env:NEW_IMAGE failed. Set the GHCR package visibility to Public (README: GHCR section)." }
+          Write-Host "OK: $env:NEW_IMAGE is publicly pullable."
+
+      - name: Deploy new image
+        shell: powershell
+        env:
+          NEW_IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          # Render the manifests, swap the local image for the GHCR image, apply:
+          # one atomic rollout, no temporary wrong-image state.
+          $rendered = (kubectl kustomize "$env:APP_DIR/k8s") -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "kustomize render failed" }
+          if ($rendered -notmatch 'image: wisecow:local') { throw "Expected 'image: wisecow:local' in the rendered manifests" }
+          $rendered = $rendered -replace 'image: wisecow:local', "image: $env:NEW_IMAGE"
+          $file = Join-Path $env:RUNNER_TEMP "wisecow-rendered.yaml"
+          [IO.File]::WriteAllText($file, $rendered, (New-Object System.Text.UTF8Encoding $false))
+          kubectl --context $env:KUBE_CONTEXT apply -f $file
+          if ($LASTEXITCODE -ne 0) { throw "kubectl apply failed" }
+
+      - name: Wait for rollout and confirm the running image
+        shell: powershell
+        env:
+          NEW_IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          kubectl --context $env:KUBE_CONTEXT -n wisecow rollout status deployment/wisecow --timeout=180s
+          if ($LASTEXITCODE -ne 0) { throw "Rollout did not finish" }
+          $img = kubectl --context $env:KUBE_CONTEXT -n wisecow get deployment wisecow -o "jsonpath={.spec.template.spec.containers[0].image}"
+          if ($img -ne $env:NEW_IMAGE) { throw "Deployment runs '$img', expected '$env:NEW_IMAGE'" }
+          kubectl --context $env:KUBE_CONTEXT -n wisecow get pods -o wide
+
+      - name: Post-deploy HTTPS check (informational)
+        continue-on-error: true
+        shell: powershell
+        run: |
+          # Verified TLS: export the local CA from the cluster and let curl trust it.
+          $b64 = kubectl --context $env:KUBE_CONTEXT -n wisecow get secret wisecow-tls -o "jsonpath={.data.ca\.crt}"
+          $ca = Join-Path $env:RUNNER_TEMP "wisecow-ca.crt"
+          [IO.File]::WriteAllBytes($ca, [Convert]::FromBase64String($b64))
+          for ($i = 1; $i -le 10; $i++) {
+            $out = curl.exe -sS --ssl-no-revoke --cacert $ca --resolve "wisecow.local:443:127.0.0.1" https://wisecow.local/
+            if ($LASTEXITCODE -eq 0 -and $out -match "<pre>") { Write-Host "HTTPS OK (certificate verified):"; Write-Host $out; exit 0 }
+            Start-Sleep -Seconds 3
+          }
+          throw "https://wisecow.local did not answer with a verified certificate"

@@ -1,0 +1,23 @@
+# Step 4: the server certificate for wisecow.local, issued by the local CA.
+# cert-manager stores it in secret "wisecow-tls" (used by the Ingress) and
+# renews it automatically before it expires.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wisecow-tls
+  namespace: wisecow
+spec:
+  secretName: wisecow-tls
+  commonName: wisecow.local
+  dnsNames:
+    - wisecow.local
+  duration: 2160h    # 90 days
+  renewBefore: 360h  # renew 15 days before expiry
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: wisecow-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io

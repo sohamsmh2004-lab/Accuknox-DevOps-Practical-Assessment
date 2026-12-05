@@ -1,0 +1,35 @@
+$ python3 monitor.py --once
+2026-12-06 02:07:41 [INFO] Monitor started | thresholds={'cpu_percent': 80, 'memory_percent': 80, 'disk_percent': 80, 'process_count': 400} | log=/tmp/h1.log
+2026-12-06 02:07:42 [INFO] --- Health report ---
+2026-12-06 02:07:42 [INFO] CPU          0.0%                                     threshold 80%    ok
+2026-12-06 02:07:42 [INFO] Memory       5.9% (471/8023 MB)                       threshold 80%    ok
+2026-12-06 02:07:42 [INFO] Disk /       17.0%                                    threshold 80%    ok
+2026-12-06 02:07:42 [INFO] Processes    66 total, 1 running, 0 zombie            threshold 400    ok
+2026-12-06 02:07:42 [INFO] Status: HEALTHY - no thresholds exceeded
+(exit code: 0)
+
+$ python3 monitor.py --once --mem-threshold 1 --disk-threshold 1 --proc-threshold 10   # forced alerts
+2026-12-06 02:07:42 [INFO] Monitor started | thresholds={'cpu_percent': 80, 'memory_percent': 1.0, 'disk_percent': 1.0, 'process_count': 10} | log=/tmp/h2.log
+2026-12-06 02:07:43 [INFO] --- Health report ---
+2026-12-06 02:07:43 [INFO] CPU          0.0%                                     threshold 80%    ok
+2026-12-06 02:07:43 [INFO] Memory       5.9% (471/8023 MB)                       threshold 1.0%   ALERT
+2026-12-06 02:07:43 [INFO] Disk /       17.0%                                    threshold 1.0%   ALERT
+2026-12-06 02:07:43 [INFO] Processes    66 total, 1 running, 0 zombie            threshold 10     ALERT
+2026-12-06 02:07:43 [WARNING] ALERT: Memory 5.9% (471/8023 MB) exceeds threshold 1.0%
+2026-12-06 02:07:43 [WARNING] ALERT: Disk / 17.0% exceeds threshold 1.0%
+2026-12-06 02:07:43 [WARNING] ALERT: Processes 66 total, 1 running, 0 zombie exceeds threshold 10
+(exit code: 1)
+
+$ (2 busy loops running) python3 monitor.py --once --cpu-threshold 50
+2026-12-06 02:07:45 [INFO] Monitor started | thresholds={'cpu_percent': 50.0, 'memory_percent': 80, 'disk_percent': 80, 'process_count': 400} | log=/tmp/h3.log
+2026-12-06 02:07:46 [INFO] --- Health report ---
+2026-12-06 02:07:46 [INFO] CPU          100.0%                                   threshold 50.0%  ALERT
+2026-12-06 02:07:46 [INFO] Memory       5.9% (476/8023 MB)                       threshold 80%    ok
+2026-12-06 02:07:46 [INFO] Disk /       17.0%                                    threshold 80%    ok
+2026-12-06 02:07:46 [INFO] Processes    70 total, 3 running, 0 zombie            threshold 400    ok
+2026-12-06 02:07:46 [WARNING] ALERT: CPU 100.0% exceeds threshold 50.0%
+(exit code: 1)
+
+$ python3 monitor.py --once -c missing.json
+ERROR: cannot read config 'missing.json': [Errno 2] No such file or directory: 'missing.json'
+(exit code: 2)

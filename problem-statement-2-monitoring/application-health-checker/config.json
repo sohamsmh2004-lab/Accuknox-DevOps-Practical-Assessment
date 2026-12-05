@@ -1,0 +1,12 @@
+{
+  "url": "https://wisecow.local",
+  "timeout_seconds": 5,
+  "interval_seconds": 10,
+  "expected_status": "200-299",
+  "retries": 2,
+  "retry_delay_seconds": 1,
+  "ca_cert_path": "wisecow-ca.crt",
+  "insecure_skip_tls_verify": false,
+  "host_header": null,
+  "log_file": "app_health.log"
+}

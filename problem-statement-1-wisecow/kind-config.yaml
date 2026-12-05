@@ -1,0 +1,27 @@
+# kind cluster whose node publishes ports 80/443 on THIS computer only
+# (127.0.0.1), so the NGINX Ingress controller is reachable at
+# https://wisecow.local from Windows once the hosts-file entry exists.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: wisecow
+nodes:
+  - role: control-plane
+    # Kubernetes 1.29 is the newest version supported by BOTH pinned add-ons
+    # (ingress-nginx v1.10.1 and cert-manager v1.14.5). If you upgrade those
+    # manifests, you can raise or remove this line.
+    image: kindest/node:v1.29.2
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        listenAddress: "127.0.0.1"   # not exposed to your Wi-Fi/LAN
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        listenAddress: "127.0.0.1"
+        protocol: TCP

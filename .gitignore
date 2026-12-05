@@ -1,0 +1,18 @@
+# secrets / credentials - never commit these
+*.pem
+*.key
+*.crt
+kubeconfig*
+.kube/
+.env
+*.token
+# generated
+*.log
+__pycache__/
+*.pyc
+.vscode/
+actions-runner/
+*.csr
+*.srl
+certs-out/
+rendered.yaml

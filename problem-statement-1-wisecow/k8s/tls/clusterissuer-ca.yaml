@@ -1,0 +1,8 @@
+# Step 3: an issuer that signs certificates using the local CA above.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: wisecow-ca-issuer
+spec:
+  ca:
+    secretName: wisecow-local-ca

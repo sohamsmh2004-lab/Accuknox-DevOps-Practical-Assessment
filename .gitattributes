@@ -1,0 +1,8 @@
+# Keep shell scripts and YAML with LF endings, even when checked out on Windows.
+# (A CRLF wisecow.sh fails inside the Linux container.)
+*.sh   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.py   text eol=lf
+*.json text eol=lf
+Dockerfile text eol=lf

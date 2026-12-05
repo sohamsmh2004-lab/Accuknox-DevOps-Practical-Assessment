@@ -1,0 +1,78 @@
+### Real wisecow.sh (run as UID 10001) over plain HTTP - sandbox, NOT Kubernetes
+$ health_check.py http://127.0.0.1:4499 -n 5 -i 1 --retries 2
+2026-12-06 02:08:08 [INFO] UP   url=http://127.0.0.1:4499 status=200 response_time=19ms attempts=1 code=OK
+2026-12-06 02:08:09 [INFO] UP   url=http://127.0.0.1:4499 status=200 response_time=19ms attempts=1 code=OK
+2026-12-06 02:08:10 [INFO] UP   url=http://127.0.0.1:4499 status=200 response_time=22ms attempts=1 code=OK
+2026-12-06 02:08:11 [INFO] UP   url=http://127.0.0.1:4499 status=200 response_time=16ms attempts=1 code=OK
+2026-12-06 02:08:12 [INFO] UP   url=http://127.0.0.1:4499 status=200 response_time=26ms attempts=1 code=OK
+
+========================================================
+ HEALTH REPORT  http://127.0.0.1:4499
+========================================================
+ Checks run        : 5
+ UP / DOWN         : 5 / 0
+ Availability      : 100.0%
+ Monitored for     : 4 s
+ Consecutive UP    : 5 check(s) at the end
+ Response time     : min 16 ms | avg 20 ms | max 26 ms
+ Last status       : UP
+========================================================
+2026-12-06 02:08:12 [INFO] SUMMARY url=http://127.0.0.1:4499 checks=5 up=5 down=0 availability=100.0%
+(exit 0)
+
+### Same wisecow behind a TLS-terminating proxy (stand-in for the Ingress), certificate from a local CA
+$ health_check.py https://localhost:8443 --ca-cert good-ca.crt -n 3 -i 1
+2026-12-06 02:08:12 [INFO] UP   url=https://localhost:8443 status=200 response_time=22ms attempts=1 code=OK
+2026-12-06 02:08:13 [INFO] UP   url=https://localhost:8443 status=200 response_time=19ms attempts=1 code=OK
+2026-12-06 02:08:14 [INFO] UP   url=https://localhost:8443 status=200 response_time=22ms attempts=1 code=OK
+
+========================================================
+ HEALTH REPORT  https://localhost:8443
+========================================================
+ Checks run        : 3
+ UP / DOWN         : 3 / 0
+ Availability      : 100.0%
+ Monitored for     : 2 s
+ Consecutive UP    : 3 check(s) at the end
+ Response time     : min 19 ms | avg 21 ms | max 22 ms
+ Last status       : UP
+========================================================
+2026-12-06 02:08:14 [INFO] SUMMARY url=https://localhost:8443 checks=3 up=3 down=0 availability=100.0%
+(exit 0)
+
+### Same URL WITHOUT the CA: verification is ON by default, so the check is DOWN
+$ health_check.py https://localhost:8443
+2026-12-06 02:08:14 [ERROR] DOWN url=https://localhost:8443 status=- response_time=4ms attempts=1 code=TLS_CERT_ERROR reason="TLS certificate verification failed: unable to get local issuer certificate (trust the issuing CA with --ca-cert FILE; --insecure is for testing only)"
+
+========================================================
+ HEALTH REPORT  https://localhost:8443
+========================================================
+ Checks run        : 1
+ UP / DOWN         : 0 / 1
+ Availability      : 0.0%
+ Monitored for     : 0 s
+ Consecutive UP    : 0 check(s) at the end
+ Response time     : min 4 ms | avg 4 ms | max 4 ms
+ Last status       : DOWN (TLS_CERT_ERROR)
+========================================================
+2026-12-06 02:08:14 [INFO] SUMMARY url=https://localhost:8443 checks=1 up=0 down=1 availability=0.0%
+(exit 1)
+
+### Same URL with the explicit testing option
+$ health_check.py https://localhost:8443 --insecure
+2026-12-06 02:08:14 [WARNING] TLS certificate verification is DISABLED (--insecure): testing only
+2026-12-06 02:08:14 [INFO] UP   url=https://localhost:8443 status=200 response_time=21ms attempts=1 code=OK
+
+========================================================
+ HEALTH REPORT  https://localhost:8443
+========================================================
+ Checks run        : 1
+ UP / DOWN         : 1 / 0
+ Availability      : 100.0%
+ Monitored for     : 0 s
+ Consecutive UP    : 1 check(s) at the end
+ Response time     : min 21 ms | avg 21 ms | max 21 ms
+ Last status       : UP
+========================================================
+2026-12-06 02:08:14 [INFO] SUMMARY url=https://localhost:8443 checks=1 up=1 down=0 availability=100.0%
+(exit 0)
