@@ -17,6 +17,8 @@ A complete solution for both problem statements in one **public** GitHub reposit
 ## 2. Technology stack
 Docker - Kubernetes (kind on Docker Desktop) - kubectl / kustomize - Ingress NGINX - cert-manager - GitHub Actions - GHCR - Bash - Python 3 (standard library only; no `requirements.txt` needed to run the scripts).
 
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/sohamsmh2004-lab/accuknox-devops-practical-assessment?utm_source=readme&utm_medium=badge)
+
 ## 3. Architecture
 
 ```
